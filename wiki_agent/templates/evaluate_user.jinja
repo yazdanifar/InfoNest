@@ -1,0 +1,20 @@
+Question: {{ question }}
+Article: {{ article_title }}
+
+ToC:
+{% if toc %}
+{% for item in toc %}
+{{ "  " * ([item.level - 2, 0]|max) }}- [{% if item.index in read_sections %}x{% else %} {% endif %}] [index={{ item.index }}]{% if item.number %} {{ item.number }}{% endif %} {{ item.title }}
+{% endfor %}
+{% else %}
+- (empty)
+{% endif %}
+
+Read sections:
+{% if read_sections %}
+{% for idx, section in read_sections|dictsort %}
+- index={{ idx }}, title={{ section.title }}, excerpt={{ section.content[:320] }}
+{% endfor %}
+{% else %}
+- none
+{% endif %}

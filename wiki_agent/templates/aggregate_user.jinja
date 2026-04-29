@@ -1,0 +1,19 @@
+Original question: {{ question }}
+
+Sub-results:
+{% for item in sub_results %}
+- sub_query: {{ item.sub_query }}
+  sub_question: {{ item.sub_question }}
+  article_title: {{ item.article_title or "(unknown)" }}
+  answer: {{ item.answer }}
+  citations:
+  {% if item.citations %}
+  {% for citation in item.citations %}
+  - section_title: {{ citation.section_title }}
+    anchor: {{ citation.anchor }}
+    article_title: {{ citation.article_title or item.article_title or "" }}
+  {% endfor %}
+  {% else %}
+  - (none)
+  {% endif %}
+{% endfor %}

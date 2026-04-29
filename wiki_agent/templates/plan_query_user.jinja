@@ -1,0 +1,12 @@
+Question: {{ question }}
+
+Return sub_queries as a list of objects with:
+- sub_query
+- sub_question
+
+For each entity, produce only one object and combine all requested aspects into that single sub_question.
+`sub_query` must be an entity/event search phrase (not a question sentence).
+Good `sub_query`: "French Revolution"
+Bad `sub_query`: "Core causes and outcomes of the French Revolution"
+
+Also return a short rationale.

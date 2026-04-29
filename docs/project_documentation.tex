@@ -1,0 +1,325 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage[numbers]{natbib}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue,
+  citecolor=blue,
+  urlcolor=blue
+}
+
+\setlist[itemize]{leftmargin=1.5em, topsep=4pt, itemsep=2pt}
+\setlist[enumerate]{leftmargin=1.5em, topsep=4pt, itemsep=2pt}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\tikzset{
+  flowbox/.style={draw, rounded corners, align=center, minimum width=2.6cm, minimum height=0.85cm},
+  flowarrow/.style={-Latex, thick}
+}
+
+\title{InfoNest: Evidence-Grounded Wikipedia Question Answering}
+\author{}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+InfoNest is a Wikipedia-based question answering system designed around one non-negotiable constraint: answers must be supported by retrievable Wikipedia evidence. Instead of giving a language model unrestricted access to full articles or relying on model memory, the system enforces a staged pipeline with explicit retrieval, section-level evidence collection, citation-aware synthesis, and support checks. This document presents the technical rationale, architecture, implementation roadmap, and evaluation strategy for the system. The recommended design is a hybrid approach that combines sparse retrieval, dense retrieval, reranking, controlled generation, and verification. The goal is to produce answers that are accurate, inspectable, and operationally practical across factoid, explanatory, and multi-hop queries \cite{chen2017reading,karpukhin2020dense,lewis2020rag}.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section{Problem Framing}
+
+Open-domain question answering over Wikipedia is not a single-model problem. For each user question, the system must (i) identify the right evidence in a large corpus, (ii) determine whether that evidence is sufficient, and (iii) present a concise answer without adding unsupported claims. Failures can happen at each stage and must remain diagnosable.
+
+The primary objective is therefore \textbf{evidence-grounded answering}, not fluent text generation alone. A high-quality answer should include:
+
+\begin{itemize}
+  \item factual correctness with respect to Wikipedia content;
+  \item explicit support references (citations or stable evidence identifiers);
+  \item calibrated behavior when evidence is partial, ambiguous, or missing;
+  \item stable performance across paraphrases and multi-entity questions.
+\end{itemize}
+
+This framing aligns with the lessons of machine reading at scale and modern retrieval-augmented generation: retrieval quality bounds answer quality, and grounding is a system property rather than a prompt-only feature \cite{chen2017reading,lewis2020rag}.
+
+\section{Design Requirements}
+
+\subsection{Functional Requirements}
+
+\begin{enumerate}
+  \item \textbf{Grounding.} Answers must be based only on retrieved Wikipedia passages.
+  \item \textbf{Traceability.} Every key claim should be verifiable against cited sections.
+  \item \textbf{Coverage.} The system should handle factoid, short explanatory, and comparison questions.
+  \item \textbf{Decomposition.} Multi-entity questions should be split into focused sub-questions when beneficial.
+  \item \textbf{Refusal behavior.} When support is insufficient, the system should explicitly state uncertainty.
+\end{enumerate}
+
+\subsection{Operational Requirements}
+
+\begin{enumerate}
+  \item \textbf{Reproducibility.} The Wikipedia dump version must be recorded.
+  \item \textbf{Latency awareness.} The pipeline should support faster and slower quality tiers.
+  \item \textbf{Debuggability.} Retrieval, ranking, and synthesis failures must be separable in logs.
+  \item \textbf{Maintainability.} Components should be replaceable without redesigning the entire system.
+\end{enumerate}
+
+\section{Approach Landscape}
+
+\subsection{Non-Generative and Classical Methods}
+
+Sparse retrieval methods such as TF-IDF and BM25 provide strong lexical baselines: they are fast, interpretable, and inexpensive. BM25 is especially effective for exact names, dates, and rare entities \cite{robertson2009probabilistic,wikimedia2015bm25}. However, lexical overlap is not enough for paraphrased or compositionally complex questions.
+
+Entity-property extraction can answer some structured fact questions precisely, but it has narrow coverage and fragile schema assumptions. Rule-based extraction is transparent and useful for regressions, yet brittle at open-domain scale.
+
+\subsection{Neural Retrieval-Reader Pipelines}
+
+Retriever-reader systems (for example DrQA-style sparse retrieval plus extractive reading) remain strong for factoid QA because answers are copied from evidence spans \cite{chen2017reading}. Dense retrieval systems such as DPR improve semantic recall when lexical overlap is weak \cite{karpukhin2020dense}. Their limitations are infrastructure cost, reduced interpretability, and potential retrieval of topically related but non-answering passages.
+
+\subsection{Retrieval-Augmented Generation}
+
+RAG-style systems combine retrievers with a language model that synthesizes final answers \cite{lewis2020rag}. They provide flexible, natural responses and can integrate evidence across passages. The main risk is faithfulness: generation can drift from evidence unless citations, answer constraints, and verification are enforced.
+
+\subsection{Comparison Summary}
+
+\begin{table}[h]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{P{0.20\linewidth} P{0.18\linewidth} P{0.18\linewidth} P{0.18\linewidth} P{0.16\linewidth}}
+\toprule
+\textbf{Approach} & \textbf{Primary Strength} & \textbf{Primary Weakness} & \textbf{Best Use} & \textbf{Role in InfoNest} \\
+\midrule
+BM25 retrieval & Speed and transparency & Weak semantic matching & First-pass recall & Core sparse leg \\
+Entity/rule extraction & High precision on narrow forms & Low coverage & Simple factual attributes & Optional fast path \\
+Dense retrieval & Semantic recall & Index and tuning cost & Paraphrased queries & Core dense leg \\
+Retriever + extractive reader & Strong grounding & Limited synthesis & Factoid mode & Optional answer mode \\
+RAG generation & Flexible synthesis & Hallucination risk & Explanatory/multi-hop & Primary user-facing mode \\
+\bottomrule
+\end{tabular}
+\caption{Practical role of major QA approaches in the InfoNest stack.}
+\end{table}
+
+\section{System Architecture}
+
+InfoNest uses a two-layer graph architecture that separates planning from focused evidence retrieval.
+
+\subsection{Inner Graph: Focused Evidence Run}
+
+The inner graph handles one focused question against one selected article context:
+\begin{enumerate}
+  \item search candidate articles;
+  \item choose a canonical article;
+  \item fetch the table of contents (plus lead section);
+  \item retrieve selected sections;
+  \item evaluate evidence sufficiency;
+  \item synthesize an evidence-grounded answer with citations.
+\end{enumerate}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=1cm]
+  \node[flowbox] (search) {search};
+  \node[flowbox, below=of search] (pick) {pick article};
+  \node[flowbox, below=of pick] (toc) {fetch ToC + lead};
+  \node[flowbox, below=of toc] (fetch) {fetch sections};
+  \node[flowbox, below=of fetch] (eval) {evaluate evidence};
+  \node[flowbox, below=of eval] (synth) {synthesize + cite};
+  \draw[flowarrow] (search) -- (pick);
+  \draw[flowarrow] (pick) -- (toc);
+  \draw[flowarrow] (toc) -- (fetch);
+  \draw[flowarrow] (fetch) -- (eval);
+  \draw[flowarrow] (eval) -- node[right]{sufficient} (synth);
+  \draw[flowarrow] (eval.east) .. controls +(2,0) and +(2,0) .. node[right]{insufficient} (fetch.east);
+\end{tikzpicture}
+\caption{Focused inner-graph loop.}
+\end{figure}
+
+The key idea is \textbf{selective reading}: the model first sees article structure (table of contents) and then requests only the most relevant sections. This reduces token waste and improves citation precision.
+
+\subsection{Outer Graph: Planning and Fan-Out}
+
+Complex questions may involve multiple entities or comparison targets. The outer graph:
+\begin{enumerate}
+  \item applies policy guardrails;
+  \item decomposes the user question into focused sub-questions;
+  \item fans out sub-questions in parallel inner-graph runs;
+  \item aggregates grounded sub-answers into one response.
+\end{enumerate}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=1.2cm]
+  \node[flowbox] (guard) {guard};
+  \node[flowbox, below=of guard] (plan) {plan sub-questions};
+  \node[flowbox, below=of plan] (fanout) {parallel inner runs};
+  \node[flowbox, below=of fanout] (agg) {aggregate};
+  \draw[flowarrow] (guard) -- (plan);
+  \draw[flowarrow] (plan) -- (fanout);
+  \draw[flowarrow] (fanout) -- (agg);
+\end{tikzpicture}
+\caption{Outer graph for decomposition and aggregation.}
+\end{figure}
+
+This composition improves both recall and latency: each entity receives dedicated retrieval while independent branches execute concurrently.
+
+\section{Evidence and Prompt Contract}
+
+Prompting is treated as a strict interface contract, not a cosmetic layer. For generative answers:
+
+\begin{itemize}
+  \item each passage is labeled with stable IDs and metadata;
+  \item the model is instructed to use only provided passages;
+  \item factual claims require citation IDs;
+  \item insufficient evidence must trigger explicit uncertainty rather than guessing.
+\end{itemize}
+
+An example context format is:
+
+\begin{verbatim}
+[P3] Title: French Revolution
+Section: Causes
+Text: ...
+\end{verbatim}
+
+This structure supports reliable citation mapping and post-answer verification. It also helps isolate error sources: missing evidence, ranking error, instruction non-compliance, or unsupported generation.
+
+\section{Implementation Plan}
+
+\subsection{Phase 1: Corpus and Chunking}
+
+\begin{itemize}
+  \item Fix a Wikipedia dump snapshot and preserve revision metadata.
+  \item Clean and normalize text while keeping original renderable content for citations.
+  \item Chunk pages into stable passage IDs (for example page, section, paragraph tuple).
+  \item Preserve titles, section hierarchy, and anchors for explainability.
+\end{itemize}
+
+\subsection{Phase 2: Retrieval Layer}
+
+\begin{itemize}
+  \item Build BM25 index over titles, headings, and passages.
+  \item Build dense passage index for semantic retrieval.
+  \item Retrieve from both indexes and merge candidates.
+  \item Track which retriever surfaced each candidate for diagnostics.
+\end{itemize}
+
+\subsection{Phase 3: Reranking and Selection}
+
+\begin{itemize}
+  \item Use a cross-encoder or reader-style scorer on a reduced candidate set.
+  \item Promote canonical article candidates for entity-centric questions.
+  \item Select compact, high-precision context for downstream answering.
+\end{itemize}
+
+\subsection{Phase 4: Answering Modes}
+
+\begin{itemize}
+  \item \textbf{Extractive mode:} high-precision short factual answers.
+  \item \textbf{Generative mode:} concise synthesized answers with citations.
+  \item Route between modes via question-type heuristics or a learned classifier.
+\end{itemize}
+
+\subsection{Phase 5: Verification and Recovery}
+
+\begin{itemize}
+  \item Validate claim-citation support after generation.
+  \item On support failure, retry with stricter context or shorter claim set.
+  \item If evidence remains insufficient, return explicit partial answer or refusal.
+\end{itemize}
+
+\section{Evaluation Methodology}
+
+Evaluation is layered to avoid hiding failures behind a single final metric.
+
+\subsection{Retrieval Metrics}
+
+\begin{itemize}
+  \item Recall@k and MRR for evidence discovery.
+  \item Coverage over Natural Questions-style and HotpotQA-style prompts.
+\end{itemize}
+
+\subsection{Answer Metrics}
+
+\begin{itemize}
+  \item Exact match and token-level F1 for short-answer settings.
+  \item Human evaluation for explanatory correctness and completeness.
+\end{itemize}
+
+\subsection{Grounding Metrics}
+
+\begin{itemize}
+  \item citation precision: cited passages actually support claims;
+  \item citation recall: key claims are not left uncited;
+  \item refusal calibration: correct uncertainty on unanswerable or under-supported inputs.
+\end{itemize}
+
+Natural Questions and HotpotQA motivate this decomposition of metrics because they separately expose retrieval quality, support quality, and multi-hop reasoning behavior \cite{kwiatkowski2019natural,yang2018hotpotqa}.
+
+\section{Key Risks and Mitigations}
+
+\subsection{Article Selection Errors}
+
+\textbf{Risk.} Search may return tangential, derivative, or umbrella pages. \\
+\textbf{Mitigation.} Canonical-page preference in picking logic, plus optional deterministic pre-ranking before LLM selection.
+
+\subsection{Evidence Incompleteness}
+
+\textbf{Risk.} Lead-only reading can miss critical details. \\
+\textbf{Mitigation.} Iterative ToC-guided section expansion with bounded loops.
+
+\subsection{Hallucination and Citation Drift}
+
+\textbf{Risk.} Fluent but unsupported output. \\
+\textbf{Mitigation.} Evidence-only prompts, mandatory citation format, and post-generation support checking.
+
+\subsection{Latency Growth}
+
+\textbf{Risk.} Multi-stage retrieval and verification increase response time. \\
+\textbf{Mitigation.} Quality tiers: faster extractive path for simple factoids, full hybrid path for complex questions.
+
+\section{Milestones}
+
+\begin{enumerate}
+  \item BM25 baseline with retrieval diagnostics.
+  \item Dense retrieval integration and hybrid fusion.
+  \item Reranker integration and canonical-pick improvements.
+  \item Extractive answer baseline.
+  \item Citation-constrained generative synthesis.
+  \item Claim-support verification and refusal logic.
+  \item Benchmark and operations dashboard (quality, latency, cost).
+\end{enumerate}
+
+\section{Recommended Operating Configuration}
+
+The most practical initial production profile is:
+
+\begin{enumerate}
+  \item hybrid retrieval (BM25 + dense);
+  \item reranked compact context;
+  \item section-aware evidence assembly;
+  \item citation-required generation;
+  \item automatic support checks before final response.
+\end{enumerate}
+
+This configuration avoids the two extremes: it is more reliable than unconstrained closed-book generation and more expressive than purely extractive QA. It also preserves modularity for future upgrades, including improved retrievers, stronger rerankers, or selective adaptive replanning inspired by self-reflective RAG methods \cite{asai2024selfrag}.
+
+\section{Conclusion}
+
+InfoNest is designed as an evidence pipeline, not a free-form chatbot. The architecture intentionally separates planning, retrieval, evidence collection, synthesis, and verification so that failures are measurable and outputs remain auditable. A hybrid stack is the strongest fit for Wikipedia QA: sparse retrieval contributes transparency, dense retrieval contributes semantic recall, and constrained generation contributes useful language-level synthesis. With citation discipline and support checks, the system can deliver answers that are both practical for users and defensible for developers.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

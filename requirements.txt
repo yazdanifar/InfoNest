@@ -1,0 +1,7 @@
+langchain
+langchain-openai
+langgraph
+httpx
+python-dotenv
+jinja2
+mwparserfromhell

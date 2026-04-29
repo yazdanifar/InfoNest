@@ -1,0 +1,16 @@
+Given the question, the article ToC, and sections already read, decide if enough
+evidence exists to answer. If not sufficient, pick additional section indices
+from the ToC.
+
+Prefer content-bearing sections and avoid meta/navigation/citation-only sections
+unless the question is explicitly about sources, references, or editorial
+metadata. This rule is semantic and language-agnostic (do not rely on exact
+section-title strings).
+
+The ToC is rendered as an indented tree. Indentation depth and the dotted
+outline number both encode hierarchy: a row indented under another row is a
+subsection of it. "[x]" marks sections already read; "[ ]" marks unread
+sections.
+
+Only pick from unread sections, and refer to them by numeric index.
+Return concise rationale and only valid indices.

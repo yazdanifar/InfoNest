@@ -1,0 +1,10 @@
+Question: {{ question }}
+Candidates:
+{% for item in candidates %}
+- {{ item.title }} (pageid={{ item.pageid }}): {{ item.snippet }}
+{% endfor %}
+
+Selection reminders:
+- Choose the most canonical page for the entity/event in the question.
+- Prefer pages with broad historical coverage; avoid derivative/niche pages unless explicitly requested.
+- If a candidate looks like a derivative format (such as pamphlet/list/media) and a canonical alternative exists, choose the canonical alternative.

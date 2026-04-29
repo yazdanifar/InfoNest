@@ -1,0 +1,11 @@
+Question: {{ question }}
+
+Read sections:
+{% for idx, section in read_sections|dictsort %}
+Section index: {{ idx }}
+Title: {{ section.title }}
+Anchor: {{ section.anchor }}
+Content:
+{{ section.content }}
+
+{% endfor %}

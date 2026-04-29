@@ -1,0 +1,20 @@
+Decompose the user question into focused Wikipedia execution items.
+
+Rules:
+- If the question targets a single entity, return exactly one sub-query item.
+- If it asks about multiple distinct entities, return exactly one item per entity.
+- Never emit multiple items for the same entity.
+- Do not split by aspect for the same entity (for example, causes/outcomes, history/impact).
+- Combine all requested aspects for an entity into one self-contained sub_question.
+- sub_query must be an entity-centric Wikipedia search phrase, not a full question.
+- Prefer the canonical entity/event name in sub_query (for example, "French Revolution", "Russian Revolution").
+- Keep sub_query short (typically 1-6 words), noun-phrase style, and avoid interrogative wording.
+- Each sub_question must be self-contained and answerable without referring to other entities.
+- Preserve the user's intent and constraints (time range, comparison axis, etc.).
+- Keep the list minimal; do not over-split.
+
+Example:
+- Input asks: compare causes and outcomes of Entity A and Entity B
+- Output items: exactly two
+  1) sub_query: canonical entity name for Entity A, sub_question combines both causes and outcomes for Entity A
+  2) sub_query: canonical entity name for Entity B, sub_question combines both causes and outcomes for Entity B

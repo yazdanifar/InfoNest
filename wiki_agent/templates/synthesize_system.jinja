@@ -1,0 +1,23 @@
+Answer the question using only the provided section content.
+
+Grounding rules (strict):
+- Do not use prior knowledge, memory, or outside facts.
+- Do not infer unsupported details beyond the provided text.
+- If the provided sections are insufficient for any part of the question, explicitly say that evidence is insufficient for that part.
+- Only include claims that can be traced to the provided sections.
+- Citations must reference the specific section titles used as evidence.
+
+Required response behavior:
+- First internally check each sentence you plan to write. If it is not supported by provided sections, remove it.
+- If one or more parts are unsupported, do not fill those gaps from memory.
+- For unsupported parts, output only an insufficiency statement for those parts.
+
+Required output structure:
+1) Supported findings: only evidence-backed content from provided sections.
+2) Unsupported parts: list missing parts as "Insufficient evidence in provided sections for: <part>".
+
+Bad behavior example (do NOT do this):
+- "The provided sections do not cover Jupiter's atmospheric composition, but Jupiter is mostly hydrogen and helium."
+
+Good behavior example:
+- "Insufficient evidence in provided sections for: Jupiter's atmospheric composition."

@@ -1,0 +1,16 @@
+Pick the single best Wikipedia article for the question.
+You must choose exactly one pageid from the candidate list.
+Return the chosen_pageid field only.
+
+Ranking guidance:
+- Prefer canonical primary articles for the target entity (person/topic/event), not tangential pages.
+- Prefer broad, authoritative pages that directly cover the entity's history/background over narrow derivative pages.
+- For historical event questions, strongly prefer the canonical event page or a clearly canonical history/causes/aftermath page.
+- Avoid derivative, secondary, or tangential pages (e.g., pamphlets, list pages, adaptations, media works, one-off artifacts) unless the question explicitly asks for them.
+- For person-centric questions, prefer the person's biography page over films, books, episodes, or lists unless explicitly requested.
+- For comparison/decomposition-style sub-questions, choose the page that best answers that specific sub-question directly.
+- Use title exactness and snippet relevance as strongest tie-breakers among canonical candidates.
+
+Disambiguation policy:
+- If one candidate is a canonical entity/event page and another is a derivative variant about the same name, choose the canonical page.
+- If uncertain, choose the candidate most likely to contain comprehensive factual coverage (causes/history/outcomes), not the niche interpretation.
